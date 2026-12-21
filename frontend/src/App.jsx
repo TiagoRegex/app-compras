@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { ScanBarcode, ShoppingCart, ListFilter, Store, Plus, Check, ArrowLeft, Trash2, AlertTriangle } from 'lucide-react';
 import Scanner from './scanner';
 
-const API_URL = 'https://onrender.com';
+const API_URL = 'https://app-compras-j7on.onrender.com';
 
 export default function App() {
   const [mercados, setMercados] = useState([]);
