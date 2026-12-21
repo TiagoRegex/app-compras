@@ -151,6 +151,8 @@ app.get('/catalogo', async (req, res) => {
     const [rows] = await conn.execute(`
       SELECT 
         p.codigo_barras, p.nome, p.qtd_unidade, p.unidade,
+        MIN(r.preco_pago) AS pago_min,
+        MAX(r.preco_pago) AS pago_max,
         MIN(r.preco_unitario) AS preco_min,
         MAX(r.preco_unitario) AS preco_max
       FROM produtos p
@@ -158,6 +160,7 @@ app.get('/catalogo', async (req, res) => {
       GROUP BY p.codigo_barras
       ORDER BY p.nome ASC
     `);
+
     await conn.end();
     res.json(rows);
   } catch (err) {

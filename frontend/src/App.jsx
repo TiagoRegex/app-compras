@@ -329,11 +329,17 @@ export default function App() {
                         <p className="font-extrabold text-base">{atual.label}</p>
                         <p className="text-sm opacity-90">{registo.mercado}</p>
                       </div>
-                      <span className="text-2xl font-black">
-                        {Number(registo.preco_unitario).toFixed(2)}€/{resultadoProduto.produto.unidade}
-                      </span>
+                      <div className="text-right">
+                        <span className="text-2xl font-black block">
+                          {Number(registo.preco_pago).toFixed(2)}€
+                        </span>
+                        <span className="text-xs font-bold opacity-80">
+                          ({Number(registo.preco_unitario).toFixed(2)}€/{resultadoProduto.produto.unidade})
+                        </span>
+                      </div>
                     </div>
                   );
+
                 })}
               </div>
             ) : (
@@ -357,9 +363,11 @@ export default function App() {
 
               {precoUnitarioDigitado && (
                 <div className="bg-blue-50 p-4 rounded-xl text-center">
-                  <p className="text-lg text-blue-900">Preço calculado:</p>
-                  <p className="text-3xl font-black text-blue-700">
-                    {precoUnitarioDigitado} € / {resultadoProduto.produto.unidade}
+                  <p className="text-2xl font-black text-blue-800">
+                    Embalagem: {Number(precoAtualInput.replace(',', '.')).toFixed(2)} €
+                  </p>
+                  <p className="text-base font-bold text-blue-600">
+                    ({precoUnitarioDigitado} € / {resultadoProduto.produto.unidade})
                   </p>
                 </div>
               )}
@@ -563,15 +571,25 @@ return (
                 <div className="grid grid-cols-2 gap-2 pt-2 text-center">
                   <div className="bg-green-100 p-2 rounded-xl">
                     <p className="text-xs font-bold text-green-800">MELHOR PREÇO</p>
-                    <p className="text-lg font-black text-green-900">
-                      {prod.preco_min ? `${Number(prod.preco_min).toFixed(2)}€` : '-'}
+                    <p className="text-xl font-black text-green-900">
+                      {prod.pago_min ? `${Number(prod.pago_min).toFixed(2)}€` : '-'}
                     </p>
+                    {prod.preco_min && (
+                      <p className="text-xs font-semibold text-green-800">
+                        ({Number(prod.preco_min).toFixed(2)}€/{prod.unidade})
+                      </p>
+                    )}
                   </div>
                   <div className="bg-red-100 p-2 rounded-xl">
                     <p className="text-xs font-bold text-red-800">MAIS CARO</p>
-                    <p className="text-lg font-black text-red-900">
-                      {prod.preco_max ? `${Number(prod.preco_max).toFixed(2)}€` : '-'}
+                    <p className="text-xl font-black text-red-900">
+                      {prod.pago_max ? `${Number(prod.pago_max).toFixed(2)}€` : '-'}
                     </p>
+                    {prod.preco_max && (
+                      <p className="text-xs font-semibold text-red-800">
+                        ({Number(prod.preco_max).toFixed(2)}€/{prod.unidade})
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
