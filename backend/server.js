@@ -15,7 +15,7 @@ const dbConfig = {
   ssl: process.env.DB_HOST ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined
 };
 
-// 1. Listar todos os supermercados
+// 1. Listar mercados
 app.get('/mercados', async (req, res) => {
   try {
     const conn = await mysql.createConnection(dbConfig);
@@ -27,97 +27,154 @@ app.get('/mercados', async (req, res) => {
   }
 });
 
-// 2. Consultar produto pelo Código de Barras (Devolve o Top 4 ordenados do mais barato para o mais caro)
-app.get('/produtos/:codigo', async (req, res) => {
+// 2. Consultar por Código de Barras
+app.get('/referencias/:codigo', async (req, res) => {
   try {
     const { codigo } = req.params;
     const conn = await mysql.createConnection(dbConfig);
 
-    const [produtos] = await conn.execute('SELECT * FROM produtos WHERE codigo_barras = ?', [codigo]);
-    if (produtos.length === 0) {
+    const [refs] = await conn.execute(`
+      SELECT r.codigo_barras, r.qtd_unidade, a.id AS artigo_id, a.nome, a.unidade
+      FROM referencias r
+      JOIN artigos a ON r.artigo_id = a.id
+      WHERE r.codigo_barras = ?
+    `, [codigo]);
+
+    if (refs.length === 0) {
       await conn.end();
       return res.json({ encontrado: false });
     }
 
-    const [precos] = await conn.execute(`
-      SELECT r.id, r.preco_unitario, r.preco_pago, r.data_registo, m.nome AS mercado
-      FROM registos_precos r
-      JOIN mercados m ON r.mercado_id = m.id
-      WHERE r.codigo_barras = ?
-      ORDER BY r.preco_unitario ASC
+    const item = refs[0];
+    const [top4] = await conn.execute(`
+      SELECT rp.id, rp.preco_pago, rp.qtd_registada, rp.preco_unitario, m.nome AS mercado
+      FROM registos_precos rp
+      JOIN mercados m ON rp.mercado_id = m.id
+      WHERE rp.artigo_id = ?
+      ORDER BY rp.preco_unitario ASC
       LIMIT 4
-    `, [codigo]);
+    `, [item.artigo_id]);
 
     await conn.end();
-    res.json({ encontrado: true, produto: produtos[0], top4: precos });
+    res.json({ encontrado: true, item, top4 });
   } catch (err) {
     res.status(500).json({ erro: err.message });
   }
 });
 
-// 3. Registar um novo produto E o primeiro preço dele
-app.post('/produtos', async (req, res) => {
+// 3. Consultar Artigo diretamente (ao clicar na Tabela de Preços, incluindo produtos a granel)
+app.get('/artigos/:id', async (req, res) => {
+  try {
+    const conn = await mysql.createConnection(dbConfig);
+    const [artigos] = await conn.execute('SELECT id AS artigo_id, nome, unidade, qtd_padrao AS qtd_unidade FROM artigos WHERE id = ?', [req.params.id]);
+    if (artigos.length === 0) {
+      await conn.end();
+      return res.status(404).json({ encontrado: false });
+    }
+
+    const [top4] = await conn.execute(`
+      SELECT rp.id, rp.preco_pago, rp.qtd_registada, rp.preco_unitario, m.nome AS mercado
+      FROM registos_precos rp
+      JOIN mercados m ON rp.mercado_id = m.id
+      WHERE rp.artigo_id = ?
+      ORDER BY rp.preco_unitario ASC
+      LIMIT 4
+    `, [req.params.id]);
+
+    await conn.end();
+    res.json({ encontrado: true, item: artigos[0], top4 });
+  } catch (err) {
+    res.status(500).json({ erro: err.message });
+  }
+});
+
+// 4. Criar Novo Artigo (com código de barras OU manual sem código para legumes/fruta)
+app.post('/artigos', async (req, res) => {
   try {
     const { codigo_barras, nome, qtd_unidade, unidade, mercado_id, preco_pago } = req.body;
     const preco_unitario = (Number(preco_pago) / Number(qtd_unidade)).toFixed(2);
-
     const conn = await mysql.createConnection(dbConfig);
-    await conn.execute(
-      'INSERT INTO produtos (codigo_barras, nome, qtd_unidade, unidade) VALUES (?, ?, ?, ?)',
-      [codigo_barras, nome, qtd_unidade, unidade]
-    );
-    await conn.execute(
-      'INSERT INTO registos_precos (codigo_barras, mercado_id, preco_pago, preco_unitario) VALUES (?, ?, ?, ?)',
-      [codigo_barras, mercado_id, preco_pago, preco_unitario]
-    );
-    await conn.end();
 
-    res.json({ sucesso: true, preco_unitario });
+    const [resArtigo] = await conn.execute(
+      'INSERT INTO artigos (nome, unidade, qtd_padrao) VALUES (?, ?, ?)',
+      [nome, unidade, qtd_unidade]
+    );
+    const artigo_id = resArtigo.insertId;
+
+    // Se veio de leitura de código de barras, guarda a referência
+    if (codigo_barras) {
+      await conn.execute(
+        'INSERT INTO referencias (codigo_barras, artigo_id, qtd_unidade) VALUES (?, ?, ?)',
+        [codigo_barras, artigo_id, qtd_unidade]
+      );
+    }
+
+    await conn.execute(
+      'INSERT INTO registos_precos (artigo_id, mercado_id, preco_pago, qtd_registada, preco_unitario) VALUES (?, ?, ?, ?, ?)',
+      [artigo_id, mercado_id, preco_pago, qtd_unidade, preco_unitario]
+    );
+
+    await conn.end();
+    res.json({ sucesso: true, artigo_id });
   } catch (err) {
     res.status(500).json({ erro: err.message });
   }
 });
 
-// 4. Registar novo preço com regra de Top 4 e Alerta de Inflação
-app.post('/precos', async (req, res) => {
+// 5. Associar novo código de barras a um Artigo já existente + registar preço!
+app.post('/referencias/associar', async (req, res) => {
   try {
-    const { codigo_barras, mercado_id, preco_pago, qtd_unidade, forcar_reset } = req.body;
-    const preco_unitario = Number((Number(preco_pago) / Number(qtd_unidade)).toFixed(2));
-
+    const { codigo_barras, artigo_id, qtd_unidade, mercado_id, preco_pago } = req.body;
     const conn = await mysql.createConnection(dbConfig);
 
-    // Se o utilizador confirmou "Sim" no pop-up de inflação: limpa os 4 antigos e insere este como 1º
+    await conn.execute(
+      'INSERT INTO referencias (codigo_barras, artigo_id, qtd_unidade) VALUES (?, ?, ?)',
+      [codigo_barras, artigo_id, qtd_unidade]
+    );
+
+    await conn.end();
+    // Depois de associar, chama a lógica normal de registo de preço
+    res.json({ sucesso: true });
+  } catch (err) {
+    res.status(500).json({ erro: err.message });
+  }
+});
+
+// 6. Registar preço num Artigo (Top 4 + Alerta Inflação)
+app.post('/precos', async (req, res) => {
+  try {
+    const { artigo_id, mercado_id, preco_pago, qtd_unidade, forcar_reset } = req.body;
+    const preco_unitario = Number((Number(preco_pago) / Number(qtd_unidade)).toFixed(2));
+    const conn = await mysql.createConnection(dbConfig);
+
     if (forcar_reset) {
-      await conn.execute('DELETE FROM registos_precos WHERE codigo_barras = ?', [codigo_barras]);
+      await conn.execute('DELETE FROM registos_precos WHERE artigo_id = ?', [artigo_id]);
       await conn.execute(
-        'INSERT INTO registos_precos (codigo_barras, mercado_id, preco_pago, preco_unitario) VALUES (?, ?, ?, ?)',
-        [codigo_barras, mercado_id, preco_pago, preco_unitario]
+        'INSERT INTO registos_precos (artigo_id, mercado_id, preco_pago, qtd_registada, preco_unitario) VALUES (?, ?, ?, ?, ?)',
+        [artigo_id, mercado_id, preco_pago, qtd_unidade, preco_unitario]
       );
       await conn.end();
       return res.json({ status: 'reset_concluido' });
     }
 
-    // Buscar os registos atuais ordenados do mais barato para o mais caro
     const [atuais] = await conn.execute(
-      'SELECT id, preco_unitario FROM registos_precos WHERE codigo_barras = ? ORDER BY preco_unitario ASC',
-      [codigo_barras]
+      'SELECT id, preco_unitario FROM registos_precos WHERE artigo_id = ? ORDER BY preco_unitario ASC',
+      [artigo_id]
     );
 
-    // Se já existem 4 registos e o novo é mais caro que o 4º -> devolve aviso de inflação
     if (atuais.length >= 4 && preco_unitario > Number(atuais[3].preco_unitario)) {
       await conn.end();
       return res.json({ status: 'inflacao', preco_unitario });
     }
 
-    // Caso contrário, insere o novo preço e mantém apenas os 4 mais baratos
     await conn.execute(
-      'INSERT INTO registos_precos (codigo_barras, mercado_id, preco_pago, preco_unitario) VALUES (?, ?, ?, ?)',
-      [codigo_barras, mercado_id, preco_pago, preco_unitario]
+      'INSERT INTO registos_precos (artigo_id, mercado_id, preco_pago, qtd_registada, preco_unitario) VALUES (?, ?, ?, ?, ?)',
+      [artigo_id, mercado_id, preco_pago, qtd_unidade, preco_unitario]
     );
 
     const [todos] = await conn.execute(
-      'SELECT id FROM registos_precos WHERE codigo_barras = ? ORDER BY preco_unitario ASC',
-      [codigo_barras]
+      'SELECT id FROM registos_precos WHERE artigo_id = ? ORDER BY preco_unitario ASC',
+      [artigo_id]
     );
 
     if (todos.length > 4) {
@@ -132,11 +189,11 @@ app.post('/precos', async (req, res) => {
   }
 });
 
-// 5. Eliminar um produto da base de dados (e os seus preços)
-app.delete('/produtos/:codigo', async (req, res) => {
+// 7. Eliminar Artigo (e todas as suas referências e preços)
+app.delete('/artigos/:id', async (req, res) => {
   try {
     const conn = await mysql.createConnection(dbConfig);
-    await conn.execute('DELETE FROM produtos WHERE codigo_barras = ?', [req.params.codigo]);
+    await conn.execute('DELETE FROM artigos WHERE id = ?', [req.params.id]);
     await conn.end();
     res.json({ sucesso: true });
   } catch (err) {
@@ -144,23 +201,22 @@ app.delete('/produtos/:codigo', async (req, res) => {
   }
 });
 
-// 6. Catálogo geral (Tabela Preços)
+// 8. Tabela de Preços Geral
 app.get('/catalogo', async (req, res) => {
   try {
     const conn = await mysql.createConnection(dbConfig);
     const [rows] = await conn.execute(`
       SELECT 
-        p.codigo_barras, p.nome, p.qtd_unidade, p.unidade,
-        MIN(r.preco_pago) AS pago_min,
-        MAX(r.preco_pago) AS pago_max,
-        MIN(r.preco_unitario) AS preco_min,
-        MAX(r.preco_unitario) AS preco_max
-      FROM produtos p
-      LEFT JOIN registos_precos r ON p.codigo_barras = r.codigo_barras
-      GROUP BY p.codigo_barras
-      ORDER BY p.nome ASC
+        a.id, a.nome, a.unidade, a.qtd_padrao,
+        MIN(rp.preco_pago) AS pago_min,
+        MAX(rp.preco_pago) AS pago_max,
+        MIN(rp.preco_unitario) AS preco_min,
+        MAX(rp.preco_unitario) AS preco_max
+      FROM artigos a
+      LEFT JOIN registos_precos rp ON a.id = rp.artigo_id
+      GROUP BY a.id
+      ORDER BY a.nome ASC
     `);
-
     await conn.end();
     res.json(rows);
   } catch (err) {
@@ -168,7 +224,7 @@ app.get('/catalogo', async (req, res) => {
   }
 });
 
-// 7. Lista de Compras (Ler, Adicionar, Eliminar definitivamente)
+// 9. Lista de Compras
 app.get('/lista', async (req, res) => {
   const conn = await mysql.createConnection(dbConfig);
   const [rows] = await conn.execute('SELECT * FROM lista_compras ORDER BY id DESC');
@@ -177,9 +233,9 @@ app.get('/lista', async (req, res) => {
 });
 
 app.post('/lista', async (req, res) => {
-  const { nome_item, codigo_barras } = req.body;
+  const { nome_item } = req.body;
   const conn = await mysql.createConnection(dbConfig);
-  await conn.execute('INSERT INTO lista_compras (nome_item, codigo_barras) VALUES (?, ?)', [nome_item, codigo_barras || null]);
+  await conn.execute('INSERT INTO lista_compras (nome_item) VALUES (?)', [nome_item]);
   await conn.end();
   res.json({ sucesso: true });
 });
@@ -191,4 +247,4 @@ app.delete('/lista/:id', async (req, res) => {
   res.json({ sucesso: true });
 });
 
-app.listen(3001, () => console.log('API atualizada a correr em http://localhost:3001'));
+app.listen(3001, () => console.log('API v3 com associacao de referencias a correr'));

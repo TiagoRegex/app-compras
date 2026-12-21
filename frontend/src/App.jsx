@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
-import { ScanBarcode, ShoppingCart, ListFilter, Store, Plus, Check, ArrowLeft, Trash2, AlertTriangle } from 'lucide-react';
+import { ScanBarcode, ShoppingCart, ListFilter, Store, Plus, Check, ArrowLeft, Trash2, AlertTriangle, Link2 } from 'lucide-react';
 import Scanner from './scanner';
 
-const API_URL = 'https://app-compras-j7on.onrender.com';
+const API_URL = 'https://app-compras-j7on.onrender.com'; // <-- Confirma aqui o teu link do Render
 
 export default function App() {
   const [mercados, setMercados] = useState([]);
@@ -17,7 +17,8 @@ export default function App() {
   const [pesquisaCatalogo, setPesquisaCatalogo] = useState('');
 
   const [aLerCodigo, setALerCodigo] = useState(false);
-  const [codigoLido, setCodigoLido] = useState('');
+  const [codigoLido, setCodigoLido] = useState(null);
+  const [modoNovoManual, setModoNovoManual] = useState(false);
   const [resultadoProduto, setResultadoProduto] = useState(null);
 
   const [precoAtualInput, setPrecoAtualInput] = useState('');
@@ -25,6 +26,10 @@ export default function App() {
   const [novaQtd, setNovaQtd] = useState('1');
   const [novaUnidade, setNovaUnidade] = useState('kg');
   const [mensagemSucesso, setMensagemSucesso] = useState('');
+
+  const [aAssociarExistente, setAAssociarExistente] = useState(false);
+  const [pesquisaAssociar, setPesquisaAssociar] = useState('');
+  const [artigoSelecionadoAssociar, setArtigoSelecionadoAssociar] = useState(null);
 
   const [popupInflacao, setPopupInflacao] = useState(null);
   const [popupEliminar, setPopupEliminar] = useState(false);
@@ -43,17 +48,45 @@ export default function App() {
     fetch(`${API_URL}/catalogo`).then(r => r.json()).then(d => { if (Array.isArray(d)) setCatalogo(d); });
   };
 
-  const handleCodigoLido = async (codigo) => {
-    setALerCodigo(false);
-    setCodigoLido(codigo);
+  const limparEstadosFormulario = () => {
     setPrecoAtualInput('');
+    setNovoNome('');
+    setNovaQtd('1');
+    setNovaUnidade('kg');
     setMensagemSucesso('');
+    setAAssociarExistente(false);
+    setArtigoSelecionadoAssociar(null);
+    setPesquisaAssociar('');
     setPopupInflacao(null);
     setPopupEliminar(false);
+  };
 
-    const res = await fetch(`${API_URL}/produtos/${codigo}`);
+  const handleCodigoLido = async (codigo) => {
+    setALerCodigo(false);
+    setModoNovoManual(false);
+    setCodigoLido(codigo);
+    limparEstadosFormulario();
+
+    const res = await fetch(`${API_URL}/referencias/${codigo}`);
     const dados = await res.json();
     setResultadoProduto(dados);
+  };
+
+  const handleAbrirArtigoCatalogo = async (artigoId) => {
+    setModoNovoManual(false);
+    setCodigoLido(null);
+    limparEstadosFormulario();
+
+    const res = await fetch(`${API_URL}/artigos/${artigoId}`);
+    const dados = await res.json();
+    setResultadoProduto(dados);
+  };
+
+  const handleAbrirNovoManual = () => {
+    setCodigoLido(null);
+    setModoNovoManual(true);
+    limparEstadosFormulario();
+    setResultadoProduto({ encontrado: false });
   };
 
   const handleGuardarPreco = async (e) => {
@@ -65,10 +98,10 @@ export default function App() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        codigo_barras: codigoLido,
+        artigo_id: resultadoProduto.item.artigo_id,
         mercado_id: mercadoAtual.id,
         preco_pago: precoNum,
-        qtd_unidade: resultadoProduto.produto.qtd_unidade,
+        qtd_unidade: resultadoProduto.item.qtd_unidade,
         forcar_reset: false
       })
     });
@@ -81,7 +114,7 @@ export default function App() {
 
     setMensagemSucesso('Preço registado com sucesso!');
     carregarCatalogo();
-    const resAtualizado = await fetch(`${API_URL}/produtos/${codigoLido}`);
+    const resAtualizado = await fetch(`${API_URL}/artigos/${resultadoProduto.item.artigo_id}`);
     setResultadoProduto(await resAtualizado.json());
     setPrecoAtualInput('');
   };
@@ -92,47 +125,78 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          codigo_barras: codigoLido,
+          artigo_id: resultadoProduto.item.artigo_id,
           mercado_id: mercadoAtual.id,
           preco_pago: popupInflacao.preco_pago,
-          qtd_unidade: resultadoProduto.produto.qtd_unidade,
+          qtd_unidade: resultadoProduto.item.qtd_unidade,
           forcar_reset: true
         })
       });
       setMensagemSucesso('Valores atualizados para a nova realidade!');
       carregarCatalogo();
-      const resAtualizado = await fetch(`${API_URL}/produtos/${codigoLido}`);
+      const resAtualizado = await fetch(`${API_URL}/artigos/${resultadoProduto.item.artigo_id}`);
       setResultadoProduto(await resAtualizado.json());
     }
     setPopupInflacao(null);
     setPrecoAtualInput('');
   };
 
-  const handleCriarProduto = async (e) => {
+  const handleCriarOuAssociarProduto = async (e) => {
     e.preventDefault();
-    if (!novoNome || !precoAtualInput) return;
+    if (!precoAtualInput) return;
+    const precoNum = parseFloat(precoAtualInput.replace(',', '.'));
+    const qtdNum = parseFloat(novaQtd.replace(',', '.'));
 
-    await fetch(`${API_URL}/produtos`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        codigo_barras: codigoLido,
-        nome: novoNome,
-        qtd_unidade: parseFloat(novaQtd.replace(',', '.')),
-        unidade: novaUnidade,
-        mercado_id: mercadoAtual.id,
-        preco_pago: parseFloat(precoAtualInput.replace(',', '.'))
-      })
-    });
+    if (artigoSelecionadoAssociar) {
+      await fetch(`${API_URL}/referencias/associar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          codigo_barras: codigoLido,
+          artigo_id: artigoSelecionadoAssociar.id,
+          qtd_unidade: qtdNum
+        })
+      });
 
-    setMensagemSucesso('Produto novo guardado!');
-    setNovoNome('');
+      await fetch(`${API_URL}/precos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          artigo_id: artigoSelecionadoAssociar.id,
+          mercado_id: mercadoAtual.id,
+          preco_pago: precoNum,
+          qtd_unidade: qtdNum,
+          forcar_reset: false
+        })
+      });
+
+      setMensagemSucesso(`Associado a "${artigoSelecionadoAssociar.nome}"!`);
+    } else {
+      if (!novoNome) return;
+      await fetch(`${API_URL}/artigos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          codigo_barras: codigoLido,
+          nome: novoNome,
+          qtd_unidade: qtdNum,
+          unidade: novaUnidade,
+          mercado_id: mercadoAtual.id,
+          preco_pago: precoNum
+        })
+      });
+      setMensagemSucesso('Produto novo guardado!');
+    }
+
     carregarCatalogo();
-    setTimeout(() => setResultadoProduto(null), 1500);
+    setTimeout(() => {
+      setResultadoProduto(null);
+      setModoNovoManual(false);
+    }, 1500);
   };
 
   const handleEliminarProduto = async () => {
-    await fetch(`${API_URL}/produtos/${codigoLido}`, { method: 'DELETE' });
+    await fetch(`${API_URL}/artigos/${resultadoProduto.item.artigo_id}`, { method: 'DELETE' });
     setPopupEliminar(false);
     setResultadoProduto(null);
     carregarCatalogo();
@@ -176,6 +240,7 @@ export default function App() {
 
     setTimersRemocao(prev => ({ ...prev, [item.id]: timerId }));
   };
+
   // ECRÃ 1: ESCOLHA DO SUPERMERCADO
   if (!mercadoAtual) {
     return (
@@ -207,17 +272,21 @@ export default function App() {
     );
   }
 
-  // ECRÃ 2: DETALHE DO PRODUTO / NOVO PRODUTO
+  // ECRÃ 2: DETALHE DO PRODUTO / NOVO PRODUTO / ASSOCIAR
   if (resultadoProduto) {
     const precoUnitarioDigitado = precoAtualInput && resultadoProduto.encontrado
-      ? (parseFloat(precoAtualInput.replace(',', '.')) / resultadoProduto.produto.qtd_unidade).toFixed(2)
+      ? (parseFloat(precoAtualInput.replace(',', '.')) / resultadoProduto.item.qtd_unidade).toFixed(2)
       : null;
+
+    const catalogoAssociarFiltrado = catalogo.filter(p =>
+      p.nome.toLowerCase().includes(pesquisaAssociar.toLowerCase())
+    );
 
     return (
       <div className="min-h-screen bg-slate-100 p-4 pb-24">
         <div className="flex justify-between items-center mb-4">
           <button
-            onClick={() => setResultadoProduto(null)}
+            onClick={() => { setResultadoProduto(null); setModoNovoManual(false); }}
             className="flex items-center gap-2 text-xl font-bold text-slate-700 bg-white px-4 py-3 rounded-xl shadow"
           >
             <ArrowLeft size={28} /> Voltar
@@ -243,7 +312,7 @@ export default function App() {
                 Parece que os preços estão a subir!
               </h3>
               <p className="text-lg text-center text-slate-600">
-                O preço registado (<strong>{popupInflacao.preco_unitario}€/{resultadoProduto.produto.unidade}</strong>) é mais caro que os 4 anteriores. Pretende atualizar o valor?
+                O preço registado (<strong>{popupInflacao.preco_unitario}€/{resultadoProduto.item.unidade}</strong>) é mais caro que os 4 anteriores. Pretende atualizar o valor?
               </p>
               <div className="space-y-3 pt-2">
                 <button
@@ -273,7 +342,7 @@ export default function App() {
                 Eliminar produto?
               </h3>
               <p className="text-lg text-center text-slate-600">
-                Quer mesmo eliminar <strong>{resultadoProduto.produto.nome}</strong> da base de dados?
+                Quer mesmo eliminar <strong>{resultadoProduto.item.nome}</strong> da base de dados?
               </p>
               <div className="space-y-3 pt-2">
                 <button
@@ -302,10 +371,10 @@ export default function App() {
         {resultadoProduto.encontrado ? (
           <div className="bg-white rounded-3xl shadow-lg p-6 space-y-6">
             <div>
-              <span className="text-sm font-semibold text-slate-400">CÓDIGO: {codigoLido}</span>
-              <h2 className="text-3xl font-extrabold text-slate-900">{resultadoProduto.produto.nome}</h2>
+              {codigoLido && <span className="text-sm font-semibold text-slate-400">REF: {codigoLido}</span>}
+              <h2 className="text-3xl font-extrabold text-slate-900">{resultadoProduto.item.nome}</h2>
               <p className="text-xl text-slate-600">
-                Embalagem: <strong>{resultadoProduto.produto.qtd_unidade} {resultadoProduto.produto.unidade}</strong>
+                Embalagem: <strong>{resultadoProduto.item.qtd_unidade} {resultadoProduto.item.unidade}</strong>
               </p>
             </div>
 
@@ -334,12 +403,11 @@ export default function App() {
                           {Number(registo.preco_pago).toFixed(2)}€
                         </span>
                         <span className="text-xs font-bold opacity-80">
-                          ({Number(registo.preco_unitario).toFixed(2)}€/{resultadoProduto.produto.unidade})
+                          ({Number(registo.preco_unitario).toFixed(2)}€/{resultadoProduto.item.unidade})
                         </span>
                       </div>
                     </div>
                   );
-
                 })}
               </div>
             ) : (
@@ -367,7 +435,7 @@ export default function App() {
                     Embalagem: {Number(precoAtualInput.replace(',', '.')).toFixed(2)} €
                   </p>
                   <p className="text-base font-bold text-blue-600">
-                    ({precoUnitarioDigitado} € / {resultadoProduto.produto.unidade})
+                    ({precoUnitarioDigitado} € / {resultadoProduto.item.unidade})
                   </p>
                 </div>
               )}
@@ -381,25 +449,97 @@ export default function App() {
             </form>
           </div>
         ) : (
-          <form onSubmit={handleCriarProduto} className="bg-white rounded-3xl shadow-lg p-6 space-y-5">
-            <h2 className="text-2xl font-extrabold text-slate-900">Novo Produto Detetado</h2>
-            <p className="text-slate-500">Código: {codigoLido}</p>
+          <form onSubmit={handleCriarOuAssociarProduto} className="bg-white rounded-3xl shadow-lg p-6 space-y-5">
+            <h2 className="text-2xl font-extrabold text-slate-900">
+              {modoNovoManual ? 'Novo Produto a Granel' : 'Nova Referência Detetada'}
+            </h2>
+            {codigoLido && <p className="text-slate-500">Código: {codigoLido}</p>}
 
-            <div>
-              <label className="block text-lg font-bold text-slate-700 mb-1">Nome do Produto:</label>
-              <input
-                type="text"
-                required
-                placeholder="Ex: Azeite Virgem 750ml"
-                value={novoNome}
-                onChange={(e) => setNovoNome(e.target.value)}
-                className="w-full text-xl p-4 border-2 border-slate-300 rounded-xl"
-              />
-            </div>
+            {/* OPÇÃO DE ASSOCIAR A PRODUTO EXISTENTE (SÓ APARECE SE VEIO DE CÓDIGO DE BARRAS) */}
+            {codigoLido && catalogo.length > 0 && (
+              <div className="bg-blue-50 p-4 rounded-2xl border border-blue-200 space-y-3">
+                {!artigoSelecionadoAssociar ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setAAssociarExistente(!aAssociarExistente)}
+                       className="flex items-center justify-center gap-2 w-full text-blue-700 font-extrabold text-lg underline"
+                    >
+                      <Link2 size={22} />
+                      <span>
+                        {aAssociarExistente ? 'Criar como produto novo' : 'Associar a produto já existente'}
+                      </span>
+                    </button>
+
+                    {aAssociarExistente && (
+                      <div className="space-y-2 pt-2">
+                        <input
+                          type="text"
+                          placeholder="Procurar na tabela..."
+                          value={pesquisaAssociar}
+                          onChange={(e) => setPesquisaAssociar(e.target.value)}
+                          className="w-full p-3 rounded-xl border border-blue-300 bg-white text-lg"
+                        />
+                        <div className="max-h-48 overflow-y-auto space-y-2">
+                          {catalogoAssociarFiltrado.map((art) => (
+                            <button
+                              type="button"
+                              key={art.id}
+                              onClick={() => {
+                                setArtigoSelecionadoAssociar(art);
+                                setNovaUnidade(art.unidade);
+                                setAAssociarExistente(false);
+                              }}
+                              className="w-full text-left p-3 bg-white hover:bg-blue-100 rounded-xl font-bold text-slate-800 border border-slate-200"
+                            >
+                              {art.nome} ({art.unidade})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between bg-white p-3 rounded-xl border border-blue-400">
+                    <div>
+                      <span className="text-xs font-bold text-blue-600 block">A associar a:</span>
+                      <span className="text-lg font-extrabold text-slate-900">
+                        {artigoSelecionadoAssociar.nome}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setArtigoSelecionadoAssociar(null)}
+                      className="text-sm font-bold text-red-600 underline"
+                    >
+                      Desfazer
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!artigoSelecionadoAssociar && (
+              <div>
+                <label className="block text-lg font-bold text-slate-700 mb-1">
+                  Nome do Produto:
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder={modoNovoManual ? 'Ex: Cenouras' : 'Ex: Líquido da Loiça'}
+                  value={novoNome}
+                  onChange={(e) => setNovoNome(e.target.value)}
+                  className="w-full text-xl p-4 border-2 border-slate-300 rounded-xl"
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-lg font-bold text-slate-700 mb-1">Peso / Volume:</label>
+                <label className="block text-lg font-bold text-slate-700 mb-1">
+                  Peso / Volume:
+                </label>
                 <input
                   type="number"
                   step="0.001"
@@ -409,12 +549,16 @@ export default function App() {
                   className="w-full text-xl p-4 border-2 border-slate-300 rounded-xl"
                 />
               </div>
+
               <div>
-                <label className="block text-lg font-bold text-slate-700 mb-1">Unidade:</label>
+                <label className="block text-lg font-bold text-slate-700 mb-1">
+                  Unidade:
+                </label>
                 <select
                   value={novaUnidade}
+                  disabled={!!artigoSelecionadoAssociar}
                   onChange={(e) => setNovaUnidade(e.target.value)}
-                  className="w-full text-xl p-4 border-2 border-slate-300 rounded-xl bg-white"
+                  className="w-full text-xl p-4 border-2 border-slate-300 rounded-xl bg-white disabled:bg-slate-100"
                 >
                   <option value="kg">Quilos (kg)</option>
                   <option value="L">Litros (L)</option>
@@ -431,7 +575,7 @@ export default function App() {
                 type="number"
                 step="0.01"
                 required
-                placeholder="Ex: 7.99"
+                placeholder="Ex: 1.49"
                 value={precoAtualInput}
                 onChange={(e) => setPrecoAtualInput(e.target.value)}
                 className="w-full text-2xl font-bold p-4 border-2 border-slate-300 rounded-xl"
@@ -442,19 +586,19 @@ export default function App() {
               type="submit"
               className="w-full py-5 bg-green-600 hover:bg-green-700 text-white text-2xl font-bold rounded-2xl shadow-lg"
             >
-              Guardar Novo Produto
+              {artigoSelecionadoAssociar ? 'Associar e Guardar Preço' : 'Guardar Novo Produto'}
             </button>
           </form>
         )}
       </div>
     );
   }
-
   // ECRÃ 3: APP PRINCIPAL
   const catalogoFiltrado = catalogo.filter(p =>
     p.nome.toLowerCase().includes(pesquisaCatalogo.toLowerCase())
-  );              
-return (
+  );
+
+  return (
     <div className="min-h-screen bg-slate-100 pb-28">
       <div className="bg-blue-700 text-white p-4 shadow-md flex justify-between items-center">
         <div>
@@ -546,6 +690,13 @@ return (
 
       {aba === 'catalogo' && (
         <div className="p-4 space-y-4 max-w-lg mx-auto">
+          <button
+            onClick={handleAbrirNovoManual}
+            className="w-full py-4 bg-blue-600 hover:bg-blue-700 text-white text-xl font-bold rounded-2xl shadow flex items-center justify-center gap-2"
+          >
+            <Plus size={28} /> Novo Produto (Sem Código / Granel)
+          </button>
+
           <input
             type="text"
             placeholder="Procurar produto..."
@@ -557,14 +708,14 @@ return (
           <div className="space-y-3">
             {catalogoFiltrado.map((prod) => (
               <div
-                key={prod.codigo_barras}
-                onClick={() => handleCodigoLido(prod.codigo_barras)}
+                key={prod.id}
+                onClick={() => handleAbrirArtigoCatalogo(prod.id)}
                 className="bg-white p-5 rounded-2xl shadow space-y-2 cursor-pointer"
               >
                 <div className="flex justify-between items-start">
                   <h3 className="text-xl font-extrabold text-slate-900">{prod.nome}</h3>
                   <span className="text-sm bg-slate-100 px-2 py-1 rounded font-bold text-slate-600">
-                    {prod.qtd_unidade} {prod.unidade}
+                    {prod.qtd_padrao} {prod.unidade}
                   </span>
                 </div>
 
